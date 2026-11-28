@@ -8,9 +8,10 @@ import { ActionIcon, Button, Menu, Modal } from "@mantine/core";
 import { useDisclosure } from "@mantine/hooks";
 import type { PublicConfig } from "@schema";
 import slugify from "@sindresorhus/slugify";
-import { Code, Download, EllipsisVertical, Forward, Reply } from "lucide-react";
+import { Code, Download, EllipsisVertical, Forward, Reply, Trash2 } from "lucide-react";
 import dynamic from "next/dynamic";
-import { useParams } from "next/navigation";
+import { useParams, usePathname, useRouter } from "next/navigation";
+import { toast } from "sonner";
 import type React from "react";
 import { useEffect, useMemo, useRef, useState } from "react";
 
@@ -27,6 +28,7 @@ import {
 	type FetchIdentityMailboxListResult,
 	type FetchThreadMailSubsResult,
 	setReadStatus,
+	trashThreads,
 } from "@/lib/actions/mailbox";
 import { getRawMessageDownloadUrl } from "@/lib/actions/uploads-actions";
 
@@ -169,6 +171,29 @@ function EmailRenderer({
 	const dict = i18n?.dict;
 	const format = i18n?.format;
 	const params = useParams();
+	const pathname = usePathname();
+	const router = useRouter();
+	const [trashing, setTrashing] = useState(false);
+	const mailbox = identityMailboxes.flatMap((item) => item.mailboxes).find((item) => item.id === activeMailboxId);
+	const canTrash = threadIndex === 0 && !!mailbox && mailbox.kind !== "trash" && pathname.includes("/threads/");
+	const trashConversation = async () => {
+		if (!canTrash || trashing) return;
+		if (numberOfMessages > 1 && !window.confirm("Move this entire conversation to Trash?")) return;
+		setTrashing(true);
+		try {
+			const form = new FormData();
+			form.set("threadId", threadId);
+			form.set("mailboxId", activeMailboxId);
+			const result = await trashThreads({}, form);
+			if (!result.success) throw new Error(result.error || "Unable to move conversation to Trash");
+			toast.success(dict?.mailbox?.movedToTrash ?? "Messages moved to Trash");
+			router.replace(pathname.split("/threads/")[0]);
+		} catch (error) {
+			toast.error(error instanceof Error ? error.message : "Unable to move conversation to Trash");
+		} finally {
+			setTrashing(false);
+		}
+	};
 	const composerRef = useRef<HTMLDivElement>(null);
 	const formatted = Temporal.Instant.from(message.createdAt.toISOString())
 		.toZonedDateTimeISO(Temporal.Now.timeZoneId())
@@ -408,6 +433,11 @@ function EmailRenderer({
 								<Reply size={18} />
 							</ActionIcon>
 
+							{canTrash && (
+								<ActionIcon variant="transparent" size={44} color="red" loading={trashing} aria-label="Move conversation to Trash" title="Move conversation to Trash" onClick={trashConversation}>
+									<Trash2 size={18} />
+								</ActionIcon>
+							)}
 							<Menu shadow="md" width={175} position="bottom-end">
 								<Menu.Target>
 									<ActionIcon
@@ -434,6 +464,11 @@ function EmailRenderer({
 										{dict?.mailbox?.forward ?? "Forward"}
 									</Menu.Item>
 
+									{canTrash && (
+										<Menu.Item color="red" disabled={trashing} leftSection={<Trash2 size={14} />} onClick={trashConversation}>
+											Move conversation to Trash
+										</Menu.Item>
+									)}
 									<Menu.Divider />
 
 									<Menu.Item
